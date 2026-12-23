@@ -67,7 +67,7 @@ export default function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState("");
   const [health, setHealth] = useState(null);
-  const [keys, setKeys] = useState(() => ({ provider: "gemini", aiKeys: {}, githubToken: "", ...JSON.parse(localStorage.getItem(KEYS_STORE) || "{}") }));
+  const [keys, setKeys] = useState(() => ({ provider: "gemini", aiKeys: {}, ...JSON.parse(localStorage.getItem(KEYS_STORE) || "{}") }));
 
   const updateKeys = (next) => {
     setKeys(next);
@@ -99,7 +99,6 @@ export default function App() {
     setAi(null);
     const qs = `program=${f.program}&orgs=${encodeURIComponent(orgs.join(","))}`;
     const headers = {};
-    if (keys.githubToken.trim()) headers["X-GitHub-Token"] = keys.githubToken.trim();
     if (aiKeyOf(keys)) {
       headers["X-AI-Provider"] = keys.provider;
       headers["X-AI-Key"] = aiKeyOf(keys);
@@ -143,7 +142,7 @@ export default function App() {
           <div className="pills">
             <span className={`pill ${health.ok ? "ok" : "bad"}`}>{health.ok ? "API online" : "API offline"}</span>
             {health.ok && <span className="pill">AI: {aiKeyOf(keys) ? `${keys.provider} (your key)` : health.aiProvider === "rules" ? "rules (no key yet)" : health.aiProvider}</span>}
-            {health.ok && !health.githubToken && !keys.githubToken.trim() && <span className="pill warn" title="Add your own GitHub token under API keys">no GitHub token</span>}
+            {health.ok && !health.githubToken && <span className="pill warn" title="Add GITHUB_TOKEN to the server's environment">no GitHub token</span>}
           </div>
         )}
       </header>
@@ -194,15 +193,11 @@ function ApiKeys({ keys, onChange, onRun, busy, canRun }) {
           <input type="password" autoComplete="off" placeholder={provider.placeholder} value={keys.aiKeys[keys.provider] || ""}
             onChange={(e) => onChange({ ...keys, aiKeys: { ...keys.aiKeys, [keys.provider]: e.target.value } })} />
         </label>
-        <label className="grow">
-          GitHub token
-          <input type="password" autoComplete="off" value={keys.githubToken} onChange={set("githubToken")} />
-        </label>
         <button type="button" disabled={busy || !canRun} onClick={onRun}>Run with these keys</button>
-        <button type="button" onClick={() => onChange({ ...keys, aiKeys: {}, githubToken: "" })}>Clear keys</button>
+        <button type="button" onClick={() => onChange({ provider: keys.provider, aiKeys: {} })}>Clear keys</button>
       </div>
       <p className="muted small"><a href={provider.url} target="_blank" rel="noreferrer">Get your {provider.name} key</a></p>
-      <p className="muted small">Keys are saved in this browser and sent to this app's server only to build your report. The server does not store them. A GitHub token with no scopes is enough.</p>
+      <p className="muted small">Keys are saved in this browser and sent to this app's server only to build your report. The server does not store them.</p>
     </details>
   );
 }

@@ -24,11 +24,10 @@ const KEY_RE = /^[\x21-\x7e]{1,300}$/;
 
 // Visitors can send their own keys as headers. They are used for this request only and never stored.
 function userKeys(req) {
-  const token = req.get("x-github-token");
   const apiKey = req.get("x-ai-key");
   const provider = req.get("x-ai-provider");
-  if ((token && !KEY_RE.test(token)) || (apiKey && (!KEY_RE.test(apiKey) || !PROVIDERS.includes(provider)))) return null;
-  return { token, ai: apiKey ? { provider, apiKey } : undefined };
+  if (apiKey && (!KEY_RE.test(apiKey) || !PROVIDERS.includes(provider))) return null;
+  return { ai: apiKey ? { provider, apiKey } : undefined };
 }
 
 app.get("/api/health", (_req, res) => {
@@ -47,10 +46,10 @@ app.get("/api/report/:username", async (req, res) => {
   const targetOrgs = parseOrgs(req.query.orgs);
   const withAI = req.query.ai !== "0";
   const keys = userKeys(req);
-  if (!keys) return res.status(400).json({ error: "Invalid API key or token format" });
+  if (!keys) return res.status(400).json({ error: "Invalid API key format" });
 
   try {
-    const progress = await getProgress(username, targetOrgs, { token: keys.token });
+    const progress = await getProgress(username, targetOrgs);
     const timeline = currentPhase(program);
     const suggestions = withAI
       ? await suggest(progress, timeline, keys.ai)

@@ -46,9 +46,9 @@ Set whichever AI key you have and restart the server. The provider is detected a
 (force one with `AI_PROVIDER=anthropic|gemini|openai|rules`). With no key, the app uses the built-in rule engine.
 Keys set in `.env` stay on the server and are never sent to the browser.
 
-Visitors can also add their own AI key and GitHub token under **Your API keys** in the app. These are saved
-in their browser and sent with each report request (`X-AI-Provider`, `X-AI-Key`, `X-GitHub-Token` headers).
-They override the server's keys for that request only and are not stored on the server.
+Visitors can also add their own AI key under **Your API keys** in the app. These are saved
+in their browser and sent with each report request (`X-AI-Provider` and `X-AI-Key` headers).
+It overrides the server's AI key for that request only and are not stored on the server.
 
 ## API
 
