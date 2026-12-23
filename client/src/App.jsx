@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import { parseGitHubName } from "./parseGitHub.js";
+import { Bars3D, Orbit3D } from "./three/index.jsx";
 
 const PROGRAMS = {
   gsoc: "Google Summer of Code",
@@ -131,6 +132,27 @@ export default function App() {
     }
   }
 
+  // Cards lean toward the pointer.
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce), (hover: none)").matches) return;
+    let last = null;
+    const move = (e) => {
+      const card = e.target.closest?.(".tile, .profile") || null;
+      if (last && last !== card) last.style.transform = "";
+      last = card;
+      if (!card) return;
+      const r = card.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5;
+      const y = (e.clientY - r.top) / r.height - 0.5;
+      const max = card.classList.contains("profile") ? 3 : 12;
+      card.style.transform = `perspective(700px) rotateX(${-y * max}deg) rotateY(${x * max}deg) translateZ(6px)`;
+    };
+    document.addEventListener("pointermove", move);
+    return () => document.removeEventListener("pointermove", move);
+  }, []);
+
+  const score = (ai || data?.suggestions)?.plan.readiness_score;
+
   return (
     <div className="app">
       <header className="top">
@@ -146,6 +168,8 @@ export default function App() {
           </div>
         )}
       </header>
+
+      <Orbit3D orgs={data?.progress.orgs || []} score={score} busy={loading || aiLoading} />
 
       <form className="card search" onSubmit={(e) => { e.preventDefault(); load(); }}>
         <label>
@@ -257,7 +281,7 @@ function Dashboard({ data, ai, aiLoading, program }) {
 
         <section className="card span2">
           <h3>PR activity - last 12 months</h3>
-          <Bars monthly={p.monthly} />
+          <Bars3D monthly={p.monthly} fallback={<Bars monthly={p.monthly} />} />
         </section>
 
         <section className="card">
