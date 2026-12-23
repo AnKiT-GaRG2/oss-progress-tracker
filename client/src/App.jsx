@@ -45,6 +45,17 @@ const CHECKLIST = {
   ],
 };
 
+const KEYS_STORE = "oss-tracker-keys";
+
+const AI_PROVIDERS = {
+  gemini: { name: "Google Gemini", placeholder: "AIza...", url: "https://aistudio.google.com/apikey" },
+  openai: { name: "OpenAI", placeholder: "sk-...", url: "https://platform.openai.com/api-keys" },
+  anthropic: { name: "Anthropic", placeholder: "sk-ant-...", url: "https://console.anthropic.com/settings/keys" },
+};
+
+// The key saved for the selected provider.
+const aiKeyOf = (keys) => (keys.aiKeys[keys.provider] || "").trim();
+
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "-");
 
 export default function App() {
@@ -56,6 +67,12 @@ export default function App() {
   const [aiLoading, setAiLoading] = useState(false);
   const [error, setError] = useState("");
   const [health, setHealth] = useState(null);
+  const [keys, setKeys] = useState(() => ({ provider: "gemini", aiKeys: {}, githubToken: "", ...JSON.parse(localStorage.getItem(KEYS_STORE) || "{}") }));
+
+  const updateKeys = (next) => {
+    setKeys(next);
+    localStorage.setItem(KEYS_STORE, JSON.stringify(next));
+  };
 
   useEffect(() => {
     fetch("/api/health").then((r) => r.json()).then(setHealth).catch(() => setHealth({ ok: false }));
@@ -81,18 +98,31 @@ export default function App() {
     setLoading(true);
     setAi(null);
     const qs = `program=${f.program}&orgs=${encodeURIComponent(orgs.join(","))}`;
+    const headers = {};
+    if (keys.githubToken.trim()) headers["X-GitHub-Token"] = keys.githubToken.trim();
+    if (aiKeyOf(keys)) {
+      headers["X-AI-Provider"] = keys.provider;
+      headers["X-AI-Key"] = aiKeyOf(keys);
+    }
     try {
       // 1) fast: GitHub data + rule-based plan
-      const res = await fetch(`/api/report/${username}?${qs}&ai=0`);
+      const res = await fetch(`/api/report/${username}?${qs}&ai=0`, { headers });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Request failed");
       setData(json);
       setLoading(false);
       // 2) slower: AI plan
       setAiLoading(true);
-      const res2 = await fetch(`/api/report/${username}?${qs}`);
-      const json2 = await res2.json();
-      if (res2.ok) setAi(json2.suggestions);
+      try {
+        const res2 = await fetch(`/api/report/${username}?${qs}`, { headers });
+        const json2 = await res2.json();
+        if (!res2.ok) throw new Error(json2.error);
+        setAi(json2.suggestions);
+      } catch {
+        // Keep the report on screen if only the AI step fails (e.g. it timed out).
+        setError("The AI plan could not be generated - showing the rule-based plan. Try again.");
+        return;
+      }
     } catch (e) {
       setError(e.message === "Failed to fetch" ? "Can't reach the backend - is the server running on port 5050?" : e.message);
       setData(null);
@@ -112,8 +142,8 @@ export default function App() {
         {health && (
           <div className="pills">
             <span className={`pill ${health.ok ? "ok" : "bad"}`}>{health.ok ? "API online" : "API offline"}</span>
-            {health.ok && <span className="pill">AI: {health.aiProvider === "rules" ? "rules (no key yet)" : health.aiProvider}</span>}
-            {health.ok && !health.githubToken && <span className="pill warn" title="Add GITHUB_TOKEN in server/.env">no GitHub token</span>}
+            {health.ok && <span className="pill">AI: {aiKeyOf(keys) ? `${keys.provider} (your key)` : health.aiProvider === "rules" ? "rules (no key yet)" : health.aiProvider}</span>}
+            {health.ok && !health.githubToken && !keys.githubToken.trim() && <span className="pill warn" title="Add your own GitHub token under API keys">no GitHub token</span>}
           </div>
         )}
       </header>
@@ -136,11 +166,44 @@ export default function App() {
         <button disabled={loading}>{loading ? "Loading..." : "Check progress"}</button>
       </form>
 
+      <ApiKeys keys={keys} onChange={updateKeys} onRun={() => load()} busy={loading || aiLoading} canRun={Boolean(form.username.trim())} />
+
       {error && <div className="card error">{error}</div>}
       {loading && !data && <div className="card muted">Fetching your GitHub activity...</div>}
 
       {data && <Dashboard data={data} ai={ai} aiLoading={aiLoading} program={form.program} />}
     </div>
+  );
+}
+
+function ApiKeys({ keys, onChange, onRun, busy, canRun }) {
+  const set = (field) => (e) => onChange({ ...keys, [field]: e.target.value });
+  const provider = AI_PROVIDERS[keys.provider];
+  return (
+    <details className="card apiKeys" open>
+      <summary>Your API keys <span className="muted">(optional)</span></summary>
+      <div className="search">
+        <label>
+          AI provider
+          <select value={keys.provider} onChange={set("provider")}>
+            {Object.entries(AI_PROVIDERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+          </select>
+        </label>
+        <label className="grow">
+          {provider.name} API key
+          <input type="password" autoComplete="off" placeholder={provider.placeholder} value={keys.aiKeys[keys.provider] || ""}
+            onChange={(e) => onChange({ ...keys, aiKeys: { ...keys.aiKeys, [keys.provider]: e.target.value } })} />
+        </label>
+        <label className="grow">
+          GitHub token
+          <input type="password" autoComplete="off" value={keys.githubToken} onChange={set("githubToken")} />
+        </label>
+        <button type="button" disabled={busy || !canRun} onClick={onRun}>Run with these keys</button>
+        <button type="button" onClick={() => onChange({ ...keys, aiKeys: {}, githubToken: "" })}>Clear keys</button>
+      </div>
+      <p className="muted small"><a href={provider.url} target="_blank" rel="noreferrer">Get your {provider.name} key</a></p>
+      <p className="muted small">Keys are saved in this browser and sent to this app's server only to build your report. The server does not store them. A GitHub token with no scopes is enough.</p>
+    </details>
   );
 }
 

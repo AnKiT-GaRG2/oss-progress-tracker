@@ -1,6 +1,6 @@
 // "What should I do next?" - AI suggestions with a rule-based fallback.
 import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
+import { z } from "zod/v4";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 
 const Step = z.object({
@@ -17,6 +17,9 @@ const Plan = z.object({
   next_steps: z.array(Step),
   this_week: z.array(z.string()),
 });
+
+export const PROVIDERS = ["anthropic", "gemini", "openai"];
+const ENV_KEYS = { anthropic: "ANTHROPIC_API_KEY", gemini: "GEMINI_API_KEY", openai: "OPENAI_API_KEY" };
 
 export function activeProvider() {
   const forced = (process.env.AI_PROVIDER || "").toLowerCase();
@@ -152,8 +155,8 @@ Give a concrete, personal plan. Reference their actual repos, orgs, PRs and the 
 Return only the JSON object.`;
 }
 
-async function viaAnthropic(prompt) {
-  const client = new Anthropic();
+async function viaAnthropic(prompt, apiKey) {
+  const client = new Anthropic({ apiKey });
   const response = await client.messages.parse({
     model: process.env.ANTHROPIC_MODEL || "claude-opus-5-5",
     max_tokens: 16000,
@@ -165,7 +168,7 @@ async function viaAnthropic(prompt) {
   return response.parsed_output;
 }
 
-async function viaGemini(prompt) {
+async function viaGemini(prompt, apiKey) {
   const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   // Try the configured model first, then backups; retry briefly on overload (429/503).
   const models = [...new Set([model, "gemini-flash-latest", "gemini-flash-lite-latest"])];
@@ -185,7 +188,7 @@ async function viaGemini(prompt) {
           `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
             body,
             signal: AbortSignal.timeout(40000),
           },
@@ -237,10 +240,10 @@ const GEMINI_SCHEMA = {
   required: ["summary", "readiness_score", "strengths", "gaps", "next_steps", "this_week"],
 };
 
-async function viaOpenAI(prompt) {
+async function viaOpenAI(prompt, apiKey) {
   const res = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: process.env.OPENAI_MODEL || "gpt-4o-mini",
       response_format: { type: "json_object" },
@@ -252,22 +255,25 @@ async function viaOpenAI(prompt) {
   return Plan.parse(JSON.parse(data.choices?.[0]?.message?.content ?? "{}"));
 }
 
-export async function suggest(progress, timeline) {
+// userAI = { provider, apiKey } when the visitor brought their own key; it overrides the server's.
+export async function suggest(progress, timeline, userAI) {
   const rules = ruleBasedPlan(progress, timeline);
-  const provider = activeProvider();
+  const provider = userAI?.provider ?? activeProvider();
   if (provider === "rules") return { provider: "rules", plan: rules };
 
+  const apiKey = userAI?.apiKey ?? process.env[ENV_KEYS[provider]];
   const prompt = buildPrompt(progress, timeline, rules);
   try {
     const run = { anthropic: viaAnthropic, gemini: viaGemini, openai: viaOpenAI }[provider];
     if (!run) throw new Error(`Unknown AI_PROVIDER "${provider}"`);
-    return { provider, plan: await run(prompt) };
+    return { provider, plan: await run(prompt, apiKey) };
   } catch (err) {
     let reason = err.message;
     if (err instanceof Anthropic.AuthenticationError) reason = "Invalid Anthropic API key";
     else if (err instanceof Anthropic.RateLimitError) reason = "Anthropic rate limit - try again shortly";
     else if (err instanceof Anthropic.APIError) reason = `Anthropic API error ${err.status}: ${err.message}`;
-    console.error(`[suggest] ${provider} failed, using rules:`, reason);
+    // Provider errors can echo part of a key, so a visitor's error is not logged.
+    console.error(`[suggest] ${provider} failed, using rules`, userAI ? "" : reason);
     return { provider: "rules", fallbackReason: reason, plan: rules };
   }
 }

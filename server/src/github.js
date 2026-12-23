@@ -1,16 +1,18 @@
 // Collects a contributor's public GitHub activity and turns it into progress stats.
 
+import { createHash } from "node:crypto";
+
 const GH = "https://api.github.com";
 const cache = new Map(); // key -> { at, data }
 const TTL_MS = 10 * 60 * 1000;
 
-function headers() {
+function headers(token) {
   const h = {
     Accept: "application/vnd.github+json",
     "User-Agent": "oss-progress-tracker",
     "X-GitHub-Api-Version": "2022-11-28",
   };
-  if (process.env.GITHUB_TOKEN) h.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  if (token) h.Authorization = `Bearer ${token}`;
   return h;
 }
 
@@ -21,28 +23,30 @@ export class GitHubError extends Error {
   }
 }
 
-async function gh(path) {
-  const hit = cache.get(path);
+async function request(path, userToken) {
+  // A visitor's token may see private data, so their results are cached separately.
+  const cacheKey = userToken ? `${createHash("sha256").update(userToken).digest("hex")} ${path}` : path;
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.data;
 
-  const res = await fetch(GH + path, { headers: headers() });
+  const res = await fetch(GH + path, { headers: headers(userToken || process.env.GITHUB_TOKEN) });
+  if (res.status === 401) {
+    throw new GitHubError(userToken ? "Your GitHub token was rejected - check it under API keys" : "The server's GitHub token was rejected", 401);
+  }
   if (res.status === 404) throw new GitHubError("GitHub user not found", 404);
   if (res.status === 403 || res.status === 429) {
     const reset = res.headers.get("x-ratelimit-reset");
     const when = reset ? new Date(Number(reset) * 1000).toLocaleTimeString() : "soon";
     throw new GitHubError(
-      `GitHub rate limit hit (resets ${when}). Add a GITHUB_TOKEN to server/.env to raise the limit.`,
+      `GitHub rate limit hit (resets ${when}). Add your own GitHub token under API keys to raise the limit.`,
       429,
     );
   }
   if (!res.ok) throw new GitHubError(`GitHub API error ${res.status}`, res.status);
   const data = await res.json();
-  cache.set(path, { at: Date.now(), data });
+  cache.set(cacheKey, { at: Date.now(), data });
   return data;
 }
-
-const search = (q, extra = "") =>
-  gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=100${extra}`);
 
 const repoFromUrl = (url) => url.replace("https://api.github.com/repos/", ""); // owner/name
 
@@ -50,7 +54,11 @@ function daysBetween(a, b) {
   return Math.floor((b - a) / 86400000);
 }
 
-export async function getProgress(username, targetOrgs = []) {
+export async function getProgress(username, targetOrgs = [], { token } = {}) {
+  const gh = (path) => request(path, token);
+  const search = (q, extra = "") =>
+    gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=100${extra}`);
+
   const user = await gh(`/users/${encodeURIComponent(username)}`);
   const login = user.login;
 

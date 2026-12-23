@@ -3,7 +3,7 @@ import express from "express";
 import cors from "cors";
 import { getProgress, GitHubError } from "./github.js";
 import { currentPhase, PROGRAMS } from "./programs.js";
-import { suggest, activeProvider, ruleBasedPlan } from "./suggest.js";
+import { suggest, activeProvider, ruleBasedPlan, PROVIDERS } from "./suggest.js";
 
 const app = express();
 app.use(cors());
@@ -18,6 +18,17 @@ function parseOrgs(raw) {
     .map((s) => s.trim())
     .filter((s) => ORG_RE.test(s))
     .slice(0, 5);
+}
+
+const KEY_RE = /^[\x21-\x7e]{1,300}$/;
+
+// Visitors can send their own keys as headers. They are used for this request only and never stored.
+function userKeys(req) {
+  const token = req.get("x-github-token");
+  const apiKey = req.get("x-ai-key");
+  const provider = req.get("x-ai-provider");
+  if ((token && !KEY_RE.test(token)) || (apiKey && (!KEY_RE.test(apiKey) || !PROVIDERS.includes(provider)))) return null;
+  return { token, ai: apiKey ? { provider, apiKey } : undefined };
 }
 
 app.get("/api/health", (_req, res) => {
@@ -35,12 +46,14 @@ app.get("/api/report/:username", async (req, res) => {
   const program = PROGRAMS[req.query.program] ? req.query.program : "gsoc";
   const targetOrgs = parseOrgs(req.query.orgs);
   const withAI = req.query.ai !== "0";
+  const keys = userKeys(req);
+  if (!keys) return res.status(400).json({ error: "Invalid API key or token format" });
 
   try {
-    const progress = await getProgress(username, targetOrgs);
+    const progress = await getProgress(username, targetOrgs, { token: keys.token });
     const timeline = currentPhase(program);
     const suggestions = withAI
-      ? await suggest(progress, timeline)
+      ? await suggest(progress, timeline, keys.ai)
       : { provider: "rules", plan: ruleBasedPlan(progress, timeline) };
     res.json({ program, timeline, progress, suggestions });
   } catch (err) {

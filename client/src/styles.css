@@ -108,3 +108,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .orgs li.target a { font-weight: 700; }
 .items { list-style: none; padding: 0; }
 .items li { padding: 7px 0; border-bottom: 1px solid var(--border); }
+
+.apiKeys { margin-bottom: 16px; }
+.apiKeys summary { cursor: pointer; }
+.apiKeys .search { margin: 12px 0 0; }

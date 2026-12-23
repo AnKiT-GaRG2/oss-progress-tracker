@@ -44,7 +44,11 @@ Open http://localhost:5173, enter your GitHub username, choose a program, and op
 
 Set whichever AI key you have and restart the server. The provider is detected automatically
 (force one with `AI_PROVIDER=anthropic|gemini|openai|rules`). With no key, the app uses the built-in rule engine.
-Keys stay on the server and are never sent to the browser.
+Keys set in `.env` stay on the server and are never sent to the browser.
+
+Visitors can also add their own AI key and GitHub token under **Your API keys** in the app. These are saved
+in their browser and sent with each report request (`X-AI-Provider`, `X-AI-Key`, `X-GitHub-Token` headers).
+They override the server's keys for that request only and are not stored on the server.
 
 ## API
 
