@@ -36,33 +36,51 @@ export function activeProvider() {
 }
 
 // ---------------- Rule-based engine (always available) ----------------
+// What someone should be doing depends on how much they have already merged in that org.
+export function stageOf(merged) {
+  if (merged === 0) return { name: "newcomer", goal: "Land a first small, tested fix: set up the project, read the contributing guide, claim one beginner issue." };
+  if (merged < 3) return { name: "building", goal: "Reach 3 merged PRs with real bug fixes that include tests, concentrated in one repository." };
+  if (merged < 6) return { name: "established", goal: "Move from fixes to ownership: one feature-sized or cross-file change agreed with a maintainer first, 3 useful reviews of others' PRs, a design discussion and a proposal draft." };
+  return { name: "trusted", goal: "Act like a junior maintainer: own a feature end to end with a written design, review regularly, triage issues and help newcomers, and get mentor feedback on a full proposal." };
+}
+
+const STARTER_RE = /good.first|beginner|docs?\b|documentation|typo|readme/i;
+const isStarter = (issue) => STARTER_RE.test(issue.title) || (issue.labels || []).some((l) => STARTER_RE.test(l));
+
 // Steps for one target organisation, built from its own PRs and open issues.
 function orgSteps(t, login) {
   const steps = [];
   const add = (priority, title, why, how) => steps.push({ priority, title: `${t.org}: ${title}`, why, how });
   const open = t.pullRequests.filter((p) => p.state === "open");
+  const experienced = t.merged >= 3;
+  const main = t.repos[0];
   if (open.length) {
     const oldest = open[open.length - 1];
     add("high", `follow up on ${t.open} open PR(s)`,
       `Your oldest one is "${oldest.title}" in ${oldest.repo}.`,
       `Check CI and review comments, then ask one specific question on it: ${oldest.url}`);
   }
-  const issue = t.issues[0];
+  if (experienced) {
+    add("high", `own one feature-sized change in ${main || t.org}`,
+      `You have ${t.merged} merged PRs here (${stageOf(t.merged).name}), so more small fixes add little.`,
+      `Pick a gap you have hit, post the problem and a short breakdown in an issue, and wait for a maintainer to agree before coding.`);
+  }
+  const issue = experienced ? t.issues.find((i) => !isStarter(i)) : t.issues[0];
   if (issue) {
-    add(t.merged < 3 ? "high" : "medium", `pick up "${issue.title}"`,
-      `An unassigned ${t.beginner ? "good first issue" : "open issue"} in ${issue.repo}${t.merged < 3 ? ` - you have ${t.merged} merged PR(s) here` : ""}.`,
+    add(experienced ? "medium" : "high", `${experienced ? "check as a candidate" : "pick up"} "${issue.title}"`,
+      `An unassigned open issue in ${issue.repo}${experienced ? " - worth it only if it needs real design and tests" : ` - you have ${t.merged} merged PR(s) here`}.`,
       `Check nobody has an open PR for it, then comment your approach before coding: ${issue.url}`);
   }
-  const repo = t.repos[0];
+  const repo = main;
   if (repo) {
-    add("medium", `review an open PR in ${repo}`,
+    add(experienced ? "high" : "medium", `review ${experienced ? "3 open PRs" : "an open PR"} in ${repo}`,
       "It is where you have contributed most here, and maintainers notice good reviews.",
       `Run the change locally and leave one specific comment: https://github.com/${repo}/pulls?q=is%3Apr+is%3Aopen+-author%3A${login}`);
   }
-  if (t.merged >= 3) {
+  if (experienced) {
     add("medium", "draft a project proposal",
       `With ${t.merged} merged PRs you can propose something concrete.`,
-      `Pick one gap you hit in ${repo || t.org}, write a one-page plan and ask a maintainer for feedback in an issue or the org chat.`);
+      `Turn that feature into a one-page plan with milestones and tests, and ask a maintainer for feedback.`);
   }
   if (!t.total && !issue) {
     add("high", "find your first task",
@@ -80,6 +98,8 @@ function targetPlan(progress, timeline) {
   const steps = [];
   for (let i = 0; steps.length < 7 && perOrg.some((s) => s[i]); i++)
     for (const s of perOrg) if (s[i] && steps.length < 7) steps.push(s[i]);
+  const rank = { high: 0, medium: 1, low: 2 };
+  steps.sort((x, y) => rank[x.priority] - rank[y.priority]);
   const merged = targets.reduce((n, t) => n + t.merged, 0);
   const open = targets.reduce((n, t) => n + t.open, 0);
   return {
@@ -185,7 +205,7 @@ export function slimProgress(progress) {
     profile: progress.profile,
     stats: progress.stats,
     targetOrgs: progress.targetOrgs,
-    targetProgress: progress.targetProgress,
+    targetProgress: progress.targetProgress.map((t) => ({ ...t, stage: stageOf(t.merged) })),
     orgs: progress.orgs.slice(0, 8),
     staleOpenPRs: progress.staleOpen.map((p) => ({ title: p.title, url: p.url, repo: p.repo, ageDays: p.ageDays })),
     recentPRs: progress.recentPRs.slice(0, 10).map((p) => ({ title: p.title, url: p.url, repo: p.repo, state: p.state, createdAt: p.createdAt })),
@@ -193,6 +213,8 @@ export function slimProgress(progress) {
     monthly: progress.monthly,
   };
 }
+
+export const STAGE_RULES = `Match advice to each organisation's "stage" (from merged PRs there) and work toward its goal. At stage "established" or "trusted", never suggest good first issues, docs-only or typo changes, or adding a few tests as a main goal; aim at ownership, design, reviews, maintainer relationships and the proposal.`;
 
 function buildPrompt(progress, timeline, rules) {
   const slim = slimProgress(progress);
@@ -207,6 +229,7 @@ A simple rule engine produced this baseline (improve on it, don't just repeat it
 ${JSON.stringify(rules.next_steps.map((s) => s.title))}
 
 ${progress.targetOrgs.length ? `Their target organisations are ${progress.targetOrgs.join(", ")}. Every step, strength and gap must be about these organisations and name the org plus a real repository, PR or issue from targetProgress. Do not give advice about other organisations or advice that would fit anyone.` : ""}
+${STAGE_RULES}
 Give a concrete, personal plan. Reference their actual repos, orgs, PRs and the listed good-first-issues by name where useful.
 - summary: 2-3 sentences on where they stand.
 - readiness_score: 0-100, how ready they are to be selected right now.

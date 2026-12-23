@@ -80,6 +80,7 @@ const issueFields = (i) => ({
   url: i.html_url,
   repo: repoFromUrl(i.repository_url),
   comments: i.comments,
+  labels: (i.labels || []).map((l) => l.name),
   createdAt: i.created_at,
 });
 

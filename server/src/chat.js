@@ -1,7 +1,7 @@
 // Follow-up questions about the contributor's progress, limited to that topic.
 import { z } from "zod/v4";
 import { callModel } from "./llm.js";
-import { slimProgress } from "./suggest.js";
+import { slimProgress, STAGE_RULES } from "./suggest.js";
 
 export const REFUSAL =
   "I can only help with your open-source progress: your pull requests, target organisations, contributing, and programs like GSoC, LFX and Outreachy.";
@@ -21,6 +21,10 @@ Anything else is out of scope: general knowledge, homework, coding tasks unrelat
 For an out-of-scope message set in_scope to false and leave answer empty.
 
 ANSWERING.
+- ${STAGE_RULES}
+- Start from where they stand (merged PRs and stage in that organisation), then say what the next level looks like.
+- When asked for milestones, a plan or what to do this week or month, give 3 to 4 milestones, each with a target date on or after today and a checkable "done when". If only a few days of the month are left, say so and continue into the next month.
+- Do not build a plan around their most recent PR or issue just because it is recent.
 - Be specific to the target organisations: name the org, repository, pull request or issue from the data, with its link. Do not give advice that would fit any contributor.
 - Use only the data below for facts about them. If it does not contain something, say so instead of inventing it.
 - Plain text, no markdown headings or tables. Short paragraphs or "- " bullets, at most about 200 words.
