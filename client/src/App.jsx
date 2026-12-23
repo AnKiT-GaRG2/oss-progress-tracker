@@ -156,7 +156,7 @@ function Dashboard({ data, ai, aiLoading, program }) {
         <div>
           <h2><a href={p.profile.url} target="_blank" rel="noreferrer">{p.profile.name || p.profile.login}</a> <span className="muted">@{p.profile.login}</span></h2>
           {p.profile.bio && <p>{p.profile.bio}</p>}
-          <p className="muted small">On GitHub since {fmtDate(p.profile.createdAt)} Â· {p.profile.followers} followers Â· last public activity {fmtDate(s.lastActivity)}</p>
+          <p className="muted small">On GitHub since {fmtDate(p.profile.createdAt)} · {p.profile.followers} followers · last public activity {fmtDate(s.lastActivity)}</p>
         </div>
       </section>
 
@@ -224,14 +224,14 @@ function Dashboard({ data, ai, aiLoading, program }) {
         <section className="card span2">
           <h3>Recent pull requests</h3>
           {p.recentPRs.length ? (
-            <ItemList items={p.recentPRs} render={(x) => <><span className={`badge ${x.state}`}>{x.state}</span> {x.repo} Â· {fmtDate(x.createdAt)}</>} />
+            <ItemList items={p.recentPRs} render={(x) => <><span className={`badge ${x.state}`}>{x.state}</span> {x.repo} · {fmtDate(x.createdAt)}</>} />
           ) : <p className="muted">No PRs yet.</p>}
         </section>
 
         <section className="card">
           <h3>Good first issues {p.focusOrgs.length > 0 && <span className="muted small">in {p.focusOrgs.join(", ")}</span>}</h3>
           {p.goodFirstIssues.length ? (
-            <ItemList items={p.goodFirstIssues} render={(x) => <>{x.repo} Â· {x.comments} comments</>} />
+            <ItemList items={p.goodFirstIssues} render={(x) => <>{x.repo} · {x.comments} comments</>} />
           ) : <p className="muted small">None found. Add target orgs above to search them for unassigned good first issues.</p>}
         </section>
       </div>
