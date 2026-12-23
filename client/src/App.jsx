@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState } from "react";
+import { parseGitHubName } from "./parseGitHub.js";
 
 const PROGRAMS = {
   gsoc: "Google Summer of Code",
@@ -63,13 +64,23 @@ export default function App() {
   }, []);
 
   async function load(f = form) {
-    const username = f.username.trim().replace(/^@/, "").replace(/^https?:\/\/github\.com\//, "").replace(/\/$/, "");
-    if (!username) return;
+    if (!f.username.trim()) return;
+    const username = parseGitHubName(f.username);
+    const orgEntries = f.orgs.split(/[,\s]+/).filter(Boolean);
+    const orgs = orgEntries.map(parseGitHubName);
+    const badOrg = orgEntries.find((_, i) => !orgs[i]);
+    if (!username || badOrg) {
+      setError(!username
+        ? "Enter a GitHub username or profile link, e.g. https://github.com/torvalds"
+        : `"${badOrg}" is not a GitHub organisation name or link, e.g. https://github.com/kubernetes`);
+      setData(null);
+      return;
+    }
     localStorage.setItem("oss-tracker-form", JSON.stringify({ ...f, username }));
     setError("");
     setLoading(true);
     setAi(null);
-    const qs = `program=${f.program}&orgs=${encodeURIComponent(f.orgs)}`;
+    const qs = `program=${f.program}&orgs=${encodeURIComponent(orgs.join(","))}`;
     try {
       // 1) fast: GitHub data + rule-based plan
       const res = await fetch(`/api/report/${username}?${qs}&ai=0`);
@@ -109,8 +120,8 @@ export default function App() {
 
       <form className="card search" onSubmit={(e) => { e.preventDefault(); load(); }}>
         <label>
-          GitHub username
-          <input value={form.username} placeholder="e.g. torvalds" onChange={(e) => setForm({ ...form, username: e.target.value })} required />
+          GitHub username or profile link
+          <input value={form.username} placeholder="e.g. torvalds or github.com/torvalds" onChange={(e) => setForm({ ...form, username: e.target.value })} required />
         </label>
         <label>
           Program
@@ -119,8 +130,8 @@ export default function App() {
           </select>
         </label>
         <label className="grow">
-          Target orgs <span className="muted">(optional, comma separated)</span>
-          <input value={form.orgs} placeholder="e.g. kubernetes, cncf, numpy" onChange={(e) => setForm({ ...form, orgs: e.target.value })} />
+          Target orgs <span className="muted">(optional, names or links, comma separated)</span>
+          <input value={form.orgs} placeholder="e.g. kubernetes, github.com/cncf" onChange={(e) => setForm({ ...form, orgs: e.target.value })} />
         </label>
         <button disabled={loading}>{loading ? "Loading..." : "Check progress"}</button>
       </form>
