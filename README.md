@@ -53,4 +53,6 @@ It overrides the server's AI key for that request only and are not stored on the
 ## API
 
 `GET /api/report/:username?program=gsoc|lfx|outreachy|general&orgs=org1,org2&ai=0|1`
+`POST /api/chat`: follow-up questions about the report (needs an AI key). It only answers questions about
+your open-source progress.
 `GET /api/health`: shows which AI provider is active

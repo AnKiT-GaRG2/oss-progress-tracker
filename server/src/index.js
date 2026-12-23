@@ -3,7 +3,9 @@ import express from "express";
 import cors from "cors";
 import { getProgress, GitHubError } from "./github.js";
 import { currentPhase, PROGRAMS } from "./programs.js";
-import { suggest, activeProvider, ruleBasedPlan, PROVIDERS } from "./suggest.js";
+import { suggest, activeProvider, ruleBasedPlan, resolveAI, PROVIDERS } from "./suggest.js";
+import { chat } from "./chat.js";
+import { errorReason } from "./llm.js";
 
 const app = express();
 app.use(cors());
@@ -59,6 +61,37 @@ app.get("/api/report/:username", async (req, res) => {
     if (err instanceof GitHubError) return res.status(err.status).json({ error: err.message });
     console.error(err);
     res.status(500).json({ error: "Something went wrong while building the report" });
+  }
+});
+
+// Only user and assistant turns, bounded in size, ending with the user's question.
+function cleanMessages(list) {
+  if (!Array.isArray(list)) return null;
+  const messages = list.slice(-11).map((m) => ({ role: m?.role, content: typeof m?.content === "string" ? m.content.trim() : "" }));
+  while (messages[0]?.role === "assistant") messages.shift();
+  const ok = messages.every((m, i) =>
+    m.role === (i % 2 ? "assistant" : "user") && m.content && m.content.length <= (m.role === "user" ? 1000 : 4000));
+  return ok && messages.length % 2 === 1 ? messages : null;
+}
+
+app.post("/api/chat", async (req, res) => {
+  const { username, program: asked, orgs, messages: raw } = req.body || {};
+  if (typeof username !== "string" || !USERNAME_RE.test(username)) return res.status(400).json({ error: "Invalid GitHub username" });
+  const messages = cleanMessages(raw);
+  if (!messages) return res.status(400).json({ error: "Send a question of up to 1000 characters" });
+  const keys = userKeys(req);
+  if (!keys) return res.status(400).json({ error: "Invalid API key format" });
+  const ai = resolveAI(keys.ai);
+  if (ai.provider === "rules") return res.status(400).json({ error: "Add an AI key under Your API keys to chat" });
+
+  try {
+    const progress = await getProgress(username, parseOrgs(orgs));
+    const program = PROGRAMS[asked] ? asked : "gsoc";
+    res.json(await chat(progress, currentPhase(program), messages, ai));
+  } catch (err) {
+    if (err instanceof GitHubError) return res.status(err.status).json({ error: err.message });
+    console.error("[chat] failed", keys.ai ? "" : err.message);
+    res.status(502).json({ error: errorReason(err).slice(0, 200) });
   }
 });
 

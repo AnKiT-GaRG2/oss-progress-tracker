@@ -1,6 +1,7 @@
 ﻿import { useEffect, useState } from "react";
 import { parseGitHubName } from "./parseGitHub.js";
 import { Bars3D, Orbit3D } from "./three/index.jsx";
+import Chat, { Linked } from "./Chat.jsx";
 
 const PROGRAMS = {
   gsoc: "Google Summer of Code",
@@ -81,6 +82,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The request the report on screen was built from; the chat uses the same one.
+  const [asked, setAsked] = useState(null);
+
   async function load(f = form) {
     if (!f.username.trim()) return;
     const username = parseGitHubName(f.username);
@@ -110,6 +114,7 @@ export default function App() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Request failed");
       setData(json);
+      setAsked({ username, program: f.program, orgs: orgs.join(",") });
       setLoading(false);
       // 2) slower: AI plan
       setAiLoading(true);
@@ -194,7 +199,11 @@ export default function App() {
       {error && <div className="card error">{error}</div>}
       {loading && !data && <div className="card muted">Fetching your GitHub activity...</div>}
 
-      {data && <Dashboard data={data} ai={ai} aiLoading={aiLoading} program={form.program} />}
+      {data && asked && (
+        <Dashboard data={data} ai={ai} aiLoading={aiLoading} program={form.program}
+          chat={<Chat key={`${asked.username} ${asked.orgs} ${asked.program}`} asked={asked}
+            orgs={data.progress.targetOrgs} aiKey={aiKeyOf(keys)} provider={keys.provider} serverAI={health?.aiProvider && health.aiProvider !== "rules"} />} />
+      )}
     </div>
   );
 }
@@ -226,7 +235,7 @@ function ApiKeys({ keys, onChange, onRun, busy, canRun }) {
   );
 }
 
-function Dashboard({ data, ai, aiLoading, program }) {
+function Dashboard({ data, ai, aiLoading, program, chat }) {
   const { progress: p, timeline } = data;
   const s = p.stats;
   const plan = ai || data.suggestions; // rule-based plan shows instantly, AI plan replaces it
@@ -279,6 +288,8 @@ function Dashboard({ data, ai, aiLoading, program }) {
           <Checklist program={program} login={p.profile.login} />
         </section>
 
+        {chat}
+
         <section className="card span2">
           <h3>PR activity - last 12 months</h3>
           <Bars3D monthly={p.monthly} fallback={<Bars monthly={p.monthly} />} />
@@ -311,10 +322,10 @@ function Dashboard({ data, ai, aiLoading, program }) {
         </section>
 
         <section className="card">
-          <h3>Good first issues {p.focusOrgs.length > 0 && <span className="muted small">in {p.focusOrgs.join(", ")}</span>}</h3>
+          <h3>Issues to pick up {p.focusOrgs.length > 0 && <span className="muted small">in {p.focusOrgs.join(", ")}</span>}</h3>
           {p.goodFirstIssues.length ? (
             <ItemList items={p.goodFirstIssues} render={(x) => <>{x.repo} · {x.comments} comments</>} />
-          ) : <p className="muted small">None found. Add target orgs above to search them for unassigned good first issues.</p>}
+          ) : <p className="muted small">None found. Add target orgs above to search them for unassigned issues.</p>}
         </section>
       </div>
     </>
@@ -353,7 +364,7 @@ function Plan({ plan }) {
           <li key={i}>
             <div className="row"><b>{st.title}</b><span className={`badge ${st.priority}`}>{st.priority}</span></div>
             <p className="small"><i>Why:</i> {st.why}</p>
-            <p className="small"><i>How:</i> {st.how}</p>
+            <p className="small"><i>How:</i> <Linked text={st.how} /></p>
           </li>
         ))}
       </ol>
@@ -392,6 +403,7 @@ function OrgList({ orgs, highlight }) {
         <li key={o.org} className={highlight ? "target" : ""}>
           <a href={`https://github.com/${o.org}`} target="_blank" rel="noreferrer">{o.org}</a>
           <span className="small">
+            {o.asked && <span className="muted">you typed "{o.asked}" </span>}
             <span className="badge merged">{o.merged} merged</span>
             {o.open > 0 && <span className="badge open">{o.open} open</span>}
             {o.approx && <span className="muted" title="GitHub rate limit hit - counted from your latest 100 PRs only. Add GITHUB_TOKEN for exact numbers."> ~est.</span>}

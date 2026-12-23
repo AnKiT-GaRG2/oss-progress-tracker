@@ -53,7 +53,52 @@ function daysBetween(a, b) {
 const search = (q, extra = "") =>
   gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=100${extra}`);
 
-export async function getProgress(username, targetOrgs = []) {
+// "aossie" -> "aossie", "AOSSIE-Org" -> "aossie", "antrea-io" -> "antrea"
+const orgKey = (name) => name.toLowerCase().replace(/[-_](org|io|sh|devs|project|hq)$/, "").replace(/[-_]/g, "");
+
+// People type "aossie" when the organisation is really "AOSSIE-Org". Prefer an org they
+// have contributed to; otherwise look for a common suffix when the typed one is empty.
+async function resolveOrg(typed, contributed) {
+  const key = orgKey(typed);
+  const mine =
+    contributed.find((o) => o.org.toLowerCase() === typed.toLowerCase()) ||
+    contributed.find((o) => orgKey(o.org) === key) ||
+    (key.length >= 5 && contributed.find((o) => orgKey(o.org).includes(key)));
+  if (mine) return mine.org;
+  const lookup = (name) => gh(`/users/${name}`).catch(() => null);
+  const exact = await lookup(typed);
+  if (exact?.type === "Organization" && exact.public_repos > 2) return exact.login;
+  for (const suffix of ["-org", "-io", "-sh", "-devs"]) {
+    const other = await lookup(typed + suffix);
+    if (other?.type === "Organization" && other.public_repos > (exact?.public_repos ?? 0)) return other.login;
+  }
+  return exact?.login || typed;
+}
+
+const issueFields = (i) => ({
+  title: i.title,
+  url: i.html_url,
+  repo: repoFromUrl(i.repository_url),
+  comments: i.comments,
+  createdAt: i.created_at,
+});
+
+// Unassigned issues to pick up. Ones in the repo they already know come first, then the
+// org's "good first issue" ones, then its newest open ones.
+async function openIssues(org, knownRepo) {
+  const find = (scope) =>
+    gh(`/search/issues?q=${encodeURIComponent(`${scope} state:open type:issue no:assignee`)}&sort=created&order=desc&per_page=6`)
+      .then((r) => r.items.map(issueFields))
+      .catch(() => []);
+  const [known, first] = await Promise.all([
+    knownRepo ? find(`repo:${knownRepo}`) : [],
+    find(`org:${org} label:"good first issue"`),
+  ]);
+  if (known.length) return { issues: [...known, ...first.filter((i) => i.repo !== knownRepo)].slice(0, 8), beginner: false };
+  return first.length ? { issues: first, beginner: true } : { issues: await find(`org:${org}`), beginner: false };
+}
+
+export async function getProgress(username, typedOrgs = []) {
   const user = await gh(`/users/${encodeURIComponent(username)}`);
   const login = user.login;
 
@@ -137,51 +182,54 @@ export async function getProgress(username, targetOrgs = []) {
     createdAt: i.created_at,
   }));
 
-  // ---- Good first issues in the orgs that matter to this person ----
-  const focusOrgs = (targetOrgs.length ? targetOrgs : orgs.slice(0, 3).map((o) => o.org)).slice(0, 5);
-  let goodFirstIssues = [];
-  if (focusOrgs.length) {
-    const q =
-      focusOrgs.map((o) => `org:${o}`).join(" ") +
-      ' label:"good first issue" state:open type:issue no:assignee';
+  // ---- Target orgs: PRs and open issues for each, so advice can be specific ----
+  const targetOrgs = [];
+  const targetProgress = [];
+  for (const typed of typedOrgs) {
+    const org = await resolveOrg(typed, orgs);
+    if (targetOrgs.includes(org)) continue;
+    targetOrgs.push(org);
+    const asked = typed.toLowerCase() === org.toLowerCase() ? undefined : typed;
+    let found;
     try {
-      const gfi = await gh(
-        `/search/issues?q=${encodeURIComponent(q)}&sort=created&order=desc&per_page=10`,
-      );
-      goodFirstIssues = gfi.items.map((i) => ({
-        title: i.title,
-        url: i.html_url,
-        repo: repoFromUrl(i.repository_url),
-        comments: i.comments,
-        createdAt: i.created_at,
+      // Query the org directly so older PRs are counted too.
+      const r = await search(`author:${login} type:pr org:${org}`, "&sort=created&order=desc");
+      const list = r.items.map((p) => ({
+        title: p.title,
+        url: p.html_url,
+        repo: repoFromUrl(p.repository_url),
+        state: p.pull_request?.merged_at ? "merged" : p.state,
+        createdAt: p.created_at,
       }));
+      const merged = list.filter((p) => p.state === "merged").length;
+      const open = list.filter((p) => p.state === "open").length;
+      found = { merged, open, closed: list.length - merged - open, total: r.total_count, list };
     } catch {
-      // An org name that doesn't exist makes the search fail - not fatal.
+      // Search failed (usually the rate limit) - fall back to the recent-PR sample.
+      const o = orgs.find((x) => x.org === org) || { merged: 0, open: 0, closed: 0, total: 0 };
+      found = { ...o, list: external.filter((p) => p.org === org), approx: true };
     }
+    const byRepo = {};
+    for (const p of found.list) byRepo[p.repo] = (byRepo[p.repo] || 0) + 1;
+    const { list, ...counts } = found;
+    targetProgress.push({
+      ...counts,
+      org,
+      asked,
+      repos: Object.keys(byRepo).sort((a, b) => byRepo[b] - byRepo[a]),
+      pullRequests: list.slice(0, 12),
+      ...(await openIssues(org, Object.keys(byRepo).sort((a, b) => byRepo[b] - byRepo[a])[0])),
+    });
   }
 
-  // Target-org progress: query each org directly so older PRs are counted too.
-  const targetProgress = await Promise.all(
-    targetOrgs.map(async (t) => {
-      try {
-        const r = await search(`author:${login} type:pr org:${t}`);
-        const merged = r.items.filter((p) => p.pull_request?.merged_at).length;
-        const open = r.items.filter((p) => p.state === "open").length;
-        return {
-          org: t,
-          merged,
-          open,
-          closed: r.items.length - merged - open,
-          total: r.total_count,
-          repos: [...new Set(r.items.map((p) => repoFromUrl(p.repository_url)))],
-        };
-      } catch {
-        const o = orgs.find((x) => x.org.toLowerCase() === t.toLowerCase());
-        // Search failed (usually the rate limit) - fall back to the recent-PR sample.
-        return { ...(o || { org: t, merged: 0, open: 0, closed: 0, total: 0, repos: [] }), approx: true };
-      }
-    }),
-  );
+  const focusOrgs = (targetOrgs.length ? targetOrgs : orgs.slice(0, 3).map((o) => o.org)).slice(0, 5);
+  let goodFirstIssues = targetProgress.flatMap((t) => t.issues.slice(0, 5)).slice(0, 10);
+  if (!targetOrgs.length && focusOrgs.length) {
+    const q = focusOrgs.map((o) => `org:${o}`).join(" ") + ' label:"good first issue" state:open type:issue no:assignee';
+    goodFirstIssues = await gh(`/search/issues?q=${encodeURIComponent(q)}&sort=created&order=desc&per_page=10`)
+      .then((r) => r.items.map(issueFields))
+      .catch(() => []);
+  }
 
   return {
     fetchedAt: new Date().toISOString(),
@@ -215,7 +263,7 @@ export async function getProgress(username, targetOrgs = []) {
       lastActivity,
     },
     orgs,
-    targetOrgs: targetOrgs,
+    targetOrgs,
     targetProgress,
     monthly,
     recentPRs: prItems.slice(0, 15),
